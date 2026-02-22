@@ -1,6 +1,25 @@
 # @opkod-france/nestjs-rbac
 
+[![CI](https://github.com/opkod-france/nestjs-rbac/actions/workflows/ci.yml/badge.svg)](https://github.com/opkod-france/nestjs-rbac/actions/workflows/ci.yml)
+[![Release](https://github.com/opkod-france/nestjs-rbac/actions/workflows/release.yml/badge.svg)](https://github.com/opkod-france/nestjs-rbac/actions/workflows/release.yml)
+[![semantic-release: angular](https://img.shields.io/badge/semantic--release-angular-e10079?logo=semantic-release)](https://github.com/semantic-release/semantic-release)
+[![NestJS](https://img.shields.io/badge/NestJS-10%20%7C%2011-E0234E?logo=nestjs&logoColor=white)](https://nestjs.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
 Role-Based Access Control module for NestJS. Users have **roles**, roles have **permissions**, guards check either. Includes an abstract repository for data, optional in-process caching, and optional event emission via `@nestjs/event-emitter`.
+
+## Table of contents
+
+- [Architecture](#architecture)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Configuration](#configuration)
+- [Global guards](#global-guards)
+- [Caching](#caching)
+- [Custom user ID extraction](#custom-user-id-extraction)
+- [Events](#events)
+- [API reference](#api-reference)
+- [License](#license)
 
 ## Architecture
 
