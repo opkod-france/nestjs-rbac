@@ -18,6 +18,7 @@ Role-Based Access Control module for NestJS. Users have **roles**, roles have **
 - [Caching](#caching)
 - [Custom user ID extraction](#custom-user-id-extraction)
 - [Events](#events)
+- [Examples](#examples)
 - [API reference](#api-reference)
 - [License](#license)
 
@@ -298,6 +299,253 @@ export class SecurityLogger {
 | `reason` | `'missing_permissions' \| 'missing_roles' \| 'no_user'` | Why access was denied |
 | `required` | `string[]` | The permissions or roles that were required |
 | `handler` | `string` | Controller method that was guarded (e.g. `ArticlesController.delete`) |
+
+## Examples
+
+### Multi-tenant SaaS platform
+
+A SaaS platform where each tenant has its own role hierarchy. The repository resolves roles and permissions scoped to the user's organization.
+
+```mermaid
+graph TD
+    subgraph "Organization: Acme Corp"
+        Owner["owner"]
+        Owner --> Admin["admin"]
+        Admin --> Manager["manager"]
+        Manager --> Member["member"]
+        Member --> Viewer["viewer"]
+    end
+
+    Owner -.->|inherits all| Viewer
+```
+
+```ts
+// prisma-rbac.repository.ts
+@Injectable()
+export class PrismaRbacRepository extends RbacUserRepository {
+  constructor(private readonly prisma: PrismaService) {
+    super();
+  }
+
+  async getRolesForUser(userId: string): Promise<string[]> {
+    const memberships = await this.prisma.orgMembership.findMany({
+      where: { userId },
+      select: { role: true },
+    });
+    return memberships.map((m) => m.role);
+  }
+
+  async getPermissionsForRoles(roles: string[]): Promise<string[]> {
+    const permissions = await this.prisma.rolePermission.findMany({
+      where: { role: { in: roles } },
+      select: { permission: true },
+      distinct: ['permission'],
+    });
+    return permissions.map((p) => p.permission);
+  }
+}
+```
+
+```ts
+// tenant.controller.ts
+@UseGuards(JwtAuthGuard, PermissionsGuard, RolesGuard)
+@Controller('org/:orgId')
+export class TenantController {
+  @RequirePermissions('org:read')
+  @Get('dashboard')
+  dashboard() {}
+
+  @RequirePermissions('org:billing:read')
+  @Get('billing')
+  billing() {}
+
+  @RequireRoles('owner')
+  @Delete()
+  deleteOrganization() {}
+
+  @RequirePermissions('org:members:invite')
+  @Post('members')
+  inviteMember() {}
+
+  @RequireRoles('admin')
+  @Patch('members/:memberId/role')
+  changeRole() {}
+}
+```
+
+---
+
+### CMS with content workflows
+
+A content management system with granular permissions per content type — articles, pages, and media.
+
+```mermaid
+graph LR
+    subgraph Roles
+        Admin["admin"]
+        Editor["editor"]
+        Author["author"]
+        Contributor["contributor"]
+    end
+
+    subgraph Permissions
+        Admin --> AR["article:*"]
+        Admin --> PR["page:*"]
+        Admin --> MR["media:*"]
+        Editor --> AE["article:read, write, publish"]
+        Editor --> PE["page:read, write"]
+        Author --> AA["article:read, write"]
+        Contributor --> AC["article:read, draft"]
+    end
+```
+
+```ts
+// content.controller.ts
+@UseGuards(PermissionsGuard)
+@Controller('content')
+export class ContentController {
+  // Anyone with article:read can list
+  @RequirePermissions('article:read')
+  @Get('articles')
+  listArticles() {}
+
+  // Contributors can draft, but not publish
+  @RequirePermissions('article:draft')
+  @Post('articles/draft')
+  createDraft(@CurrentUser('sub') userId: string, @Body() dto: CreateArticleDto) {}
+
+  // Only editors+ can publish
+  @RequirePermissions('article:publish')
+  @Post('articles/:id/publish')
+  publish(@Param('id') id: string) {}
+
+  // Only admins can delete
+  @RequirePermissions('article:delete')
+  @Delete('articles/:id')
+  deleteArticle(@Param('id') id: string) {}
+}
+
+@UseGuards(PermissionsGuard)
+@Controller('media')
+export class MediaController {
+  @RequirePermissions('media:upload')
+  @Post('upload')
+  upload() {}
+
+  @RequirePermissions('media:delete')
+  @Delete(':id')
+  remove(@Param('id') id: string) {}
+}
+```
+
+---
+
+### E-commerce with role-based admin panel
+
+An e-commerce backend with separate permissions for catalog management, order processing, and customer support.
+
+```ts
+// Seed your role-permission mapping:
+// warehouse_staff  → ['order:read', 'order:fulfill', 'inventory:read', 'inventory:write']
+// support_agent    → ['order:read', 'customer:read', 'customer:write', 'refund:create']
+// catalog_manager  → ['product:read', 'product:write', 'product:delete', 'category:write']
+// admin            → all of the above
+
+@UseGuards(PermissionsGuard)
+@Controller('admin/orders')
+export class OrderAdminController {
+  @RequirePermissions('order:read')
+  @Get()
+  listOrders() {}
+
+  @RequirePermissions('order:fulfill')
+  @Post(':id/fulfill')
+  fulfillOrder(@Param('id') id: string) {}
+
+  @RequirePermissions('refund:create')
+  @Post(':id/refund')
+  refundOrder(@Param('id') id: string) {}
+}
+
+@UseGuards(PermissionsGuard)
+@Controller('admin/products')
+export class ProductAdminController {
+  @RequirePermissions('product:read')
+  @Get()
+  listProducts() {}
+
+  @RequirePermissions('product:write')
+  @Post()
+  createProduct(@Body() dto: CreateProductDto) {}
+
+  @RequirePermissions('product:delete')
+  @Delete(':id')
+  deleteProduct(@Param('id') id: string) {}
+}
+```
+
+---
+
+### Access denied alerting
+
+Monitor denied access attempts in real time and trigger alerts for suspicious patterns.
+
+```mermaid
+sequenceDiagram
+    participant G as Guard
+    participant E as EventEmitter2
+    participant M as Monitor
+    participant S as Slack/PagerDuty
+
+    G->>E: emit('rbac.access_denied', event)
+    E->>M: handleAccessDenied(event)
+    M->>M: track per-user denials
+    alt threshold exceeded
+        M->>S: send alert
+    end
+```
+
+```ts
+@Injectable()
+export class AccessDeniedMonitor {
+  private readonly denials = new Map<string, { count: number; firstAt: Date }>();
+  private readonly THRESHOLD = 10;
+  private readonly WINDOW_MS = 60_000; // 1 minute
+
+  constructor(private readonly alertService: AlertService) {}
+
+  @OnEvent('rbac.access_denied')
+  async handle(event: AccessDeniedEvent) {
+    if (!event.userId) return;
+
+    const entry = this.denials.get(event.userId) ?? {
+      count: 0,
+      firstAt: new Date(),
+    };
+    entry.count++;
+    this.denials.set(event.userId, entry);
+
+    // Reset window if expired
+    if (Date.now() - entry.firstAt.getTime() > this.WINDOW_MS) {
+      this.denials.set(event.userId, { count: 1, firstAt: new Date() });
+      return;
+    }
+
+    if (entry.count >= this.THRESHOLD) {
+      await this.alertService.send({
+        severity: 'high',
+        message: `User ${event.userId} denied ${entry.count} times in 1 minute`,
+        context: {
+          lastReason: event.reason,
+          lastHandler: event.handler,
+          lastRequired: event.required,
+        },
+      });
+      this.denials.delete(event.userId);
+    }
+  }
+}
+```
 
 ## API reference
 
